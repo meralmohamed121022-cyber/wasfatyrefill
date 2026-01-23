@@ -3339,8 +3339,8 @@ infoBox.addEventListener('click', toggleInfoBox);
             container.appendChild(prescriptionDiv);
         }
     function checkPrescription(nationalId, prescriptionNumber) {
-    // دمج رقم الهوية + رقم الوصفة لازقين
-    const combinedData = nationalId + prescriptionNumber;
+    // التعديل هنا: تم إضافة مسافة فارغة " " بين رقم الهوية ورقم الوصفة
+    const combinedData = nationalId + " " + prescriptionNumber;
     
     // نسخ للـ Clipboard
     navigator.clipboard.writeText(combinedData).then(() => {
@@ -3402,7 +3402,6 @@ infoBox.addEventListener('click', toggleInfoBox);
         window.open('https://ul.wasfaty.sa/support', '_blank');
     });
 }
-
 
         function removePrescription(index) {
             let container = document.getElementById('prescriptionsContainer');
@@ -4259,95 +4258,7 @@ function fallbackWhatsAppShare(blob, patient) {
             URL.revokeObjectURL(url);
         }
         
-        function handleImportFile(e) {
-            let file = e.target.files[0];
-            if (!file) return;
-            
-            let reader = new FileReader();
-            
-            reader.onload = function(event) {
-                try {
-                    let data = null;
-                    
-                    if (file.name.endsWith('.json')) {
-                        data = JSON.parse(event.target.result);
-                        if (Array.isArray(data) && data.length > 0 && data[0].nationalId) {
-                            // Valid
-                        } else if (data.data && Array.isArray(data.data)) {
-                            data = data.data;
-                        } else {
-                            throw new Error('Invalid JSON format');
-                        }
-                    } else if (file.name.endsWith('.xlsx') || file.name.endsWith('.xls')) {
-                        let workbook = XLSX.read(event.target.result, { type: 'binary' });
-                        let sheetName = workbook.SheetNames[0];
-                        let worksheet = workbook.Sheets[sheetName];
-                        let jsonData = XLSX.utils.sheet_to_json(worksheet);
-                        data = parseExcelData(jsonData);
-                    } else if (file.name.endsWith('.txt')) {
-                        data = parseTextData(event.target.result);
-                    }
-                    
-                    if (data && data.length > 0) {
-                        pendingImportData = data;
-                        showImportPreview(data);
-                    } else {
-                        showModal(
-                            '<span style="color: var(--danger);">❌ Error</span>',
-                            '<p style="text-align: center; padding: 20px;">No valid data found in file</p>',
-                            '<button class="btn-primary" style="grid-column: 1/3;" onclick="closeModal()">OK</button>'
-                        );
-                    }
-                } catch (error) {
-                    console.error(error);
-                    showModal(
-                        '<span style="color: var(--danger);">❌ Error</span>',
-                        `<p style="text-align: center; padding: 20px;">Error reading file: ${error.message}</p>`,
-                        '<button class="btn-primary" style="grid-column: 1/3;" onclick="closeModal()">OK</button>'
-                    );
-                }
-            };
-            
-            if (file.name.endsWith('.xlsx') || file.name.endsWith('.xls')) {
-                reader.readAsBinaryString(file);
-            } else {
-                reader.readAsText(file);
-            }
-            
-            e.target.value = '';
-        }
-        
-        function parseExcelData(jsonData) {
-            let patientsMap = {};
-            
-            jsonData.forEach(row => {
-                let nationalId = String(row['ID'] || row['National ID'] || '').trim();
-                let prescriptionNumber = String(row['Prescription'] || row['Prescription Number'] || '').trim();
-                
-                if (!nationalId || !prescriptionNumber) return;
-                
-                if (!patientsMap[nationalId]) {
-                    patientsMap[nationalId] = {
-                        nationalId: nationalId,
-                        phoneNumber: String(row['Phone'] || '').trim(),
-                        dispensingDate: row['Dispensing'] || row['Dispensing Date'] || new Date().toISOString().split('T')[0],
-                        refillPeriod: parseInt(row['Refill Period (days)']) || 28,
-                        nextRefillDate: row['Next Refill'] || row['Next Refill Date'] || '',
-                        prescriptions: [],
-                        generalNote: String(row['General Note'] || row['Note'] || '').trim(),
-                        imported: true
-                    };
-                }
-                
-                patientsMap[nationalId].prescriptions.push({
-                    number: prescriptionNumber,
-                    note: String(row['Prescription Note'] || '').trim()
-                });
-            });
-            
-            return Object.values(patientsMap);
-        }
-        
+    
         function parseTextData(text) {
             let records = [];
             let lines = text.split('\n');
@@ -4393,179 +4304,491 @@ function fallbackWhatsAppShare(blob, patient) {
             
             return records;
         }
-        
-        function showImportPreview(data) {
-            switchTab('data');
+        /* ==========================================
+   SMART IMPORT SYSTEM (Dr. Mo Edition)
+   ========================================== */
+/* ==========================================
+   DR. MO SMART IMPORT SYSTEM (TRIAGE EDITION)
+   ========================================== */
+
+let skippedRecords = []; // تخزين الحالات المرفوضة للعرض
+
+// 1. Main Handler (entry point)
+function handleImportFile(e) {
+    let file = e.target.files[0];
+    if (!file) return;
+    
+    let reader = new FileReader();
+    
+    reader.onload = function(event) {
+        try {
+            let rawData = [];
             
-            let container = document.getElementById('importPreview');
-            container.innerHTML = `
-                <div style="background: white; padding: 24px; border-radius: 16px; border: 2px solid var(--primary); margin-top: 20px;">
-                    <h3 style="color: var(--primary); margin-bottom: 15px; font-size: 16px; display: flex; align-items: center; gap: 10px;">
-                        <div class="icon icon-database" style="color: var(--primary);"></div>
-                        Import Preview
-                    </h3>
-                    <p style="margin-bottom: 15px; color: #636E72;">Found <strong style="color: var(--primary);">${data.length}</strong> patient record(s)</p>
-                    <div style="max-height: 300px; overflow-y: auto; margin-bottom: 20px;">
-                        ${data.map((patient, index) => `
-                            <div style="background: #F8F9FE; padding: 15px; border-radius: 10px; margin-bottom: 10px; border: 1px solid #E3E8FF;">
-                                <strong style="color: var(--primary);">${index + 1}. ID: ${patient.nationalId}</strong><br>
-                                <small style="color: #636E72;">Prescriptions: ${patient.prescriptions.length} | Date: ${patient.dispensingDate}</small>
-                            </div>
-                        `).join('')}
-                    </div>
-                    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
-                        <button class="btn-primary" onclick="confirmImport()">
-                            <div class="icon icon-save" style="color: white;"></div>
-                            Confirm Import
-                        </button>
-                        <button class="btn-secondary" onclick="cancelImport()">Cancel</button>
-                    </div>
-                </div>
-            `;
-        }
-        
-        async function confirmImport() {
-            if (!pendingImportData) return;
+            // A. Detect File Type & Parse Raw Data
+            if (file.name.toLowerCase().endsWith('.json')) {
+                let jsonContent = JSON.parse(event.target.result);
+                // Handle { data: [...] } or direct [...]
+                rawData = Array.isArray(jsonContent) ? jsonContent : (jsonContent.data || []);
+            } 
+            else if (file.name.toLowerCase().endsWith('.xlsx') || file.name.toLowerCase().endsWith('.xls')) {
+                let workbook = XLSX.read(event.target.result, { type: 'binary' });
+                let sheetName = workbook.SheetNames[0];
+                let worksheet = workbook.Sheets[sheetName];
+                rawData = XLSX.utils.sheet_to_json(worksheet, { defval: "" });
+            }
+            else if (file.name.toLowerCase().endsWith('.txt')) {
+                // Special Text Parser
+                rawData = parseSmartTextData(event.target.result);
+            }
+
+            // B. The Triage Process (Separate Valid from Invalid)
+            const result = processAndValidateData(rawData, file.name.endsWith('.txt'));
             
-            try {
-                for (let patient of pendingImportData) {
-                    if (!patient.nextRefillDate && patient.dispensingDate) {
-                        let date = new Date(patient.dispensingDate);
-                        date.setDate(date.getDate() + patient.refillPeriod);
-                        patient.nextRefillDate = date.toISOString().split('T')[0];
-                    }
-                    
-                    await savePatientToSupabase(patient);
+            pendingImportData = result.valid;
+            skippedRecords = result.skipped;
+
+            // C. Decision Support
+            if (pendingImportData.length > 0) {
+                // Show Preview with Error Report if any
+                showImportPreview(pendingImportData, skippedRecords);
+            } else {
+                // If 100% of data is bad
+                let errorMsg = 'No valid records found.';
+                if (skippedRecords.length > 0) {
+                    errorMsg += `<br><span style="color:var(--danger)">Skipped all ${skippedRecords.length} records due to format errors.</span>`;
                 }
-                
-                await loadPatientsFromSupabase();
-                
                 showModal(
-                    '<span style="color: var(--secondary);">✅ Success</span>',
-                    `<p style="text-align: center; padding: 20px;">Successfully imported ${pendingImportData.length} patient(s)!</p>`,
-                    '<button class="btn-primary" style="grid-column: 1/3;" onclick="closeModal(); switchTab(\'patients\'); displayPatients()">View Patients</button>'
-                );
-                
-                pendingImportData = null;
-                document.getElementById('importPreview').innerHTML = '';
-                
-            } catch (error) {
-                console.error('Import error:', error);
-                showModal(
-                    '<span style="color: var(--danger);">❌ Error</span>',
-                    `<p style="text-align: center; padding: 20px;">Error importing data: ${error.message}</p>`,
+                    '<span style="color: var(--danger);">❌ Import Failed</span>',
+                    `<p style="text-align: center; padding: 20px;">${errorMsg}</p>`,
                     '<button class="btn-primary" style="grid-column: 1/3;" onclick="closeModal()">OK</button>'
                 );
             }
-        }
-        
-        function cancelImport() {
-            pendingImportData = null;
-            document.getElementById('importPreview').innerHTML = '';
+
+        } catch (error) {
+            console.error(error);
             showModal(
-                '<span style="color: var(--info);">ℹ️ Cancelled</span>',
-                '<p style="text-align: center; padding: 20px;">Import cancelled</p>',
+                '<span style="color: var(--danger);">❌ File Error</span>',
+                `<p style="text-align: center; padding: 20px;">Error reading file: ${error.message}</p>`,
                 '<button class="btn-primary" style="grid-column: 1/3;" onclick="closeModal()">OK</button>'
             );
         }
+    };
+    
+    if (file.name.toLowerCase().endsWith('.xlsx') || file.name.toLowerCase().endsWith('.xls')) {
+        reader.readAsBinaryString(file);
+    } else {
+        reader.readAsText(file);
+    }
+    
+    e.target.value = '';
+}
+
+// 2. The Core Logic (Validator & Normalizer)
+function processAndValidateData(rawData, isTextFile) {
+    let validPatients = {};
+    let skipped = [];
+    
+    // Regex Definitions (Evidence-based)
+    const idRegex = /^[1-4]\d{9}$/;      // Starts with 1-4, 10 digits
+    const rxRegex = /^[a-z]\d{7}$/;      // Small letter + 7 digits exactly
+
+    // Helper: Normalize Keys (Removes _, space, case sensitivity)
+    const extractFromRow = (row) => {
+        let keys = Object.keys(row);
+        let keyMap = {};
+        // Create a map like: { "nationalid": "National_ID", "prescriptionnumber": "Prescription Number" }
+        keys.forEach(k => keyMap[k.toLowerCase().replace(/[\s_-]/g, '')] = k);
+
+        // Intelligent Lookup
+        let idKey = keys.find(k => k.match(/id|national|iqama/i)) || keyMap['nationalid'] || keyMap['id'];
+        let rxKey = keys.find(k => k.match(/prescription|rx|number|code/i)) || keyMap['prescriptionnumber'];
+        let phoneKey = keys.find(k => k.match(/phone|mobile/i));
+
+        return {
+            id: idKey ? String(row[idKey]).trim() : '',
+            rx: rxKey ? String(row[rxKey]).trim() : '',
+            phone: phoneKey ? String(row[phoneKey]).trim() : ''
+        };
+    };
+
+    rawData.forEach((row, index) => {
+        let id, rx, phone;
+
+        if (isTextFile) {
+            id = row.nationalId;
+            rx = row.prescription;
+            phone = row.phoneNumber;
+        } else {
+            let data = extractFromRow(row);
+            id = data.id;
+            rx = data.rx;
+            phone = data.phone;
+        }
+
+        // --- VALIDATION STEPS ---
+
+        // 1. ID Check
+        let cleanId = id.replace(/\D/g, ''); // Ensure only digits
+        if (!idRegex.test(cleanId)) {
+            skipped.push(`Row ${index + 1}: Invalid ID (${id})`);
+            return; // Skip Row
+        }
+
+        // 2. Rx Check (Auto-correct & Validate)
+        let cleanRx = rx.toLowerCase().trim(); // Auto-fix capitals
+        if (!rxRegex.test(cleanRx)) {
+            skipped.push(`Row ${index + 1} (ID ${cleanId}): Invalid Rx (${rx}). Must be letter + 7 digits.`);
+            return; // Skip Row
+        }
+
+        // --- PREPARE VALID DATA ---
         
-        function createBackup() {
-            exportJSON();
+        if (!validPatients[cleanId]) {
+            validPatients[cleanId] = {
+                nationalId: cleanId,
+                phoneNumber: phone || '',
+                dispensingDate: new Date().toISOString().split('T')[0],
+                refillPeriod: 28,
+                nextRefillDate: '',
+                prescriptions: [],
+                generalNote: '',
+                imported: true
+            };
+        }
+
+        // Avoid Duplicate Rx for same patient in this batch
+        if (!validPatients[cleanId].prescriptions.find(p => p.number === cleanRx)) {
+            validPatients[cleanId].prescriptions.push({
+                number: cleanRx,
+                note: ''
+            });
+        }
+    });
+
+    return {
+        valid: Object.values(validPatients),
+        skipped: skipped
+    };
+}
+
+// 3. Smart Text Parser (Scanning Mode)
+function parseSmartTextData(text) {
+    let records = [];
+    // Global Regex with 'g' flag to scan whole text
+    const idPattern = /[1-4]\d{9}/g;
+    const rxPattern = /[a-zA-Z]\d{7}/g;
+    
+    let lines = text.split('\n');
+    let currentId = null;
+
+    lines.forEach(line => {
+        // Look for ID
+        let idMatch = line.match(idPattern);
+        if (idMatch) {
+            currentId = idMatch[0];
+        }
+
+        // Look for Rx
+        let rxMatch = line.match(rxPattern);
+        
+        // Context Awareness: Associate Rx with the last seen ID
+        if (rxMatch && currentId) {
+            rxMatch.forEach(rx => {
+                records.push({
+                    nationalId: currentId,
+                    prescription: rx,
+                    phoneNumber: ''
+                });
+            });
+        }
+    });
+
+    return records;
+}
+
+// 4. Preview UI (Modified to show Errors)
+function showImportPreview(data, skipped) {
+    switchTab('data');
+    
+    // Generate Error Report HTML
+    let errorReport = '';
+    if (skipped && skipped.length > 0) {
+        errorReport = `
+            <div style="background: #FFF5F5; border: 1px solid #FEB2B2; padding: 15px; border-radius: 8px; margin-bottom: 20px;">
+                <h4 style="color: #C53030; margin-top: 0; margin-bottom: 10px; display: flex; align-items: center; gap: 8px; font-size: 14px;">
+                    ⚠️ Skipped ${skipped.length} Invalid Records
+                </h4>
+                <div style="max-height: 100px; overflow-y: auto; font-size: 0.85em; color: #742A2A; font-family: monospace;">
+                    ${skipped.map(s => `<div>• ${s}</div>`).join('')}
+                </div>
+            </div>
+        `;
+    }
+
+    let container = document.getElementById('importPreview');
+    container.innerHTML = `
+        <div style="background: white; padding: 24px; border-radius: 16px; border: 2px solid var(--primary); margin-top: 20px;">
+            <h3 style="color: var(--primary); margin-bottom: 15px; font-size: 16px; display: flex; align-items: center; gap: 10px;">
+                <div class="icon icon-database" style="color: var(--primary);"></div>
+                Import Preview
+            </h3>
+            
+            ${errorReport}
+
+            <p style="margin-bottom: 15px; color: #636E72;">Ready to import <strong style="color: var(--success);">${data.length}</strong> valid patient record(s)</p>
+            
+            <div style="max-height: 300px; overflow-y: auto; margin-bottom: 20px;">
+                ${data.map((patient, index) => `
+                    <div style="background: #F8F9FE; padding: 15px; border-radius: 10px; margin-bottom: 10px; border: 1px solid #E3E8FF;">
+                        <strong style="color: var(--primary);">${index + 1}. ID: ${patient.nationalId}</strong><br>
+                        <small style="color: #636E72;">
+                            Rx: ${patient.prescriptions.map(p => 
+                                `<span style="background:white; px-2; border:1px solid #ddd; border-radius:4px; padding: 2px 5px;">${p.number}</span>`
+                            ).join(' ')}
+                        </small>
+                    </div>
+                `).join('')}
+            </div>
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+                <button class="btn-primary" onclick="confirmImport()">
+                    <div class="icon icon-save" style="color: white;"></div>
+                    Confirm Import
+                </button>
+                <button class="btn-secondary" onclick="cancelImport()">Cancel</button>
+            </div>
+        </div>
+    `;
+}
+// 5. Confirm Action (High-Performance Batch Mode with Progress Bar)
+async function confirmImport() {
+    if (!pendingImportData) return;
+    
+    // 1. Setup UI for Loading State (Progress Bar)
+    const container = document.getElementById('importPreview');
+    // Save original content in case of error, though we mostly reset
+    const originalContent = container.innerHTML; 
+    const totalRecords = pendingImportData.length;
+    
+    // Inject Progress Bar HTML
+    container.innerHTML = `
+        <div style="padding: 40px; text-align: center;">
+            <div class="spinner" style="border: 4px solid #f3f3f3; border-top: 4px solid var(--primary); border-radius: 50%; width: 40px; height: 40px; animation: spin 1s linear infinite; margin: 0 auto 20px;"></div>
+            <h3 style="color: var(--primary); margin-bottom: 10px;">Importing Data...</h3>
+            <div style="background: #E3E8FF; height: 10px; border-radius: 5px; width: 100%; max-width: 400px; margin: 0 auto; overflow: hidden;">
+                <div id="importProgressBar" style="background: var(--primary); height: 100%; width: 0%; transition: width 0.3s ease;"></div>
+            </div>
+            <p id="importProgressText" style="margin-top: 10px; color: #636E72; font-family: monospace;">Processing 0 of ${totalRecords}</p>
+        </div>
+        <style>@keyframes spin {0% {transform: rotate(0deg);} 100% {transform: rotate(360deg);}}</style>
+    `;
+
+    // 2. Configuration for Speed
+    const BATCH_SIZE = 50; // Process 50 patients in parallel (Optimal for Supabase)
+    let successCount = 0;
+    let failCount = 0;
+    
+    try {
+        // 3. Batch Processing Loop
+        for (let i = 0; i < totalRecords; i += BATCH_SIZE) {
+            // Get the current chunk
+            const chunk = pendingImportData.slice(i, i + BATCH_SIZE);
+            
+            // Create array of promises (Parallel Execution)
+            const promises = chunk.map(async (patient) => {
+                try {
+                    // Logic: Auto-calc Date
+                    if (!patient.nextRefillDate && patient.dispensingDate) {
+                        let date = new Date(patient.dispensingDate);
+                        if (!isNaN(date.getTime())) {
+                            date.setDate(date.getDate() + patient.refillPeriod);
+                            patient.nextRefillDate = date.toISOString().split('T')[0];
+                        }
+                    }
+                    
+                    // The actual save operation
+                    await savePatientToSupabase(patient);
+                    successCount++;
+                } catch (err) {
+                    console.error("Import Error for ID " + patient.nationalId, err);
+                    failCount++;
+                }
+            });
+
+            // WAIT for the whole chunk to finish
+            await Promise.all(promises);
+
+            // Update Progress Bar UI
+            const processed = Math.min(i + BATCH_SIZE, totalRecords);
+            const percent = Math.round((processed / totalRecords) * 100);
+            
+            const bar = document.getElementById('importProgressBar');
+            const text = document.getElementById('importProgressText');
+            
+            if (bar && text) {
+                bar.style.width = `${percent}%`;
+                text.innerText = `Processing ${processed} of ${totalRecords} (${percent}%)`;
+            }
         }
         
-        async function restoreBackup() {
-            let input = document.createElement('input');
-            input.type = 'file';
-            input.accept = '.json';
-            
-            input.onchange = async function(e) {
-                let file = e.target.files[0];
-                if (!file) return;
-                
-                let reader = new FileReader();
-                reader.onload = async function(event) {
-                    try {
-                        let backup = JSON.parse(event.target.result);
-                        
-                        if (backup.data && Array.isArray(backup.data)) {
-                            confirmAction(`Restore ${backup.data.length} patient(s) from backup?`, async function() {
-                                try {
-                                    for (let patient of backup.data) {
-                                        await savePatientToSupabase(patient);
-                                    }
-                                    
-                                    await loadPatientsFromSupabase();
-                                    displayPatients();
-                                    
-                                    showModal(
-                                        '<span style="color: var(--secondary);">✅ Success</span>',
-                                        '<p style="text-align: center; padding: 20px;">Backup restored successfully!</p>',
-                                        '<button class="btn-primary" style="grid-column: 1/3;" onclick="closeModal()">OK</button>'
-                                    );
-                                } catch (error) {
-                                    showModal(
-                                        '<span style="color: var(--danger);">❌ Error</span>',
-                                        `<p style="text-align: center; padding: 20px;">Error restoring backup: ${error.message}</p>`,
-                                        '<button class="btn-primary" style="grid-column: 1/3;" onclick="closeModal()">OK</button>'
-                                    );
-                                }
-                            });
-                        } else {
+        // 4. Finalize
+        await loadPatientsFromSupabase();
+        
+        // Prepare Final Message
+        let msg = `<p style="text-align: center; padding: 20px;">
+                Operation finished.<br>
+                <strong style="color:var(--success)">✅ Imported: ${successCount}</strong><br>`;
+        
+        if (failCount > 0) {
+            msg += `<strong style="color:var(--danger)">❌ Failed: ${failCount}</strong><br>`;
+        }
+        
+        if (skippedRecords.length > 0) {
+            msg += `<small style="color:#d63031">(${skippedRecords.length} skipped during validation)</small>`;
+        }
+        
+        msg += `</p>`;
+        
+        // Show Success Modal
+        showModal(
+            '<span style="color: var(--secondary);">✅ Import Complete</span>',
+            msg,
+            '<button class="btn-primary" style="grid-column: 1/3;" onclick="closeModal(); switchTab(\'patients\'); displayPatients()">View Patients</button>'
+        );
+        
+        // Cleanup
+        pendingImportData = null;
+        skippedRecords = [];
+        container.innerHTML = ''; 
+
+    } catch (error) {
+        console.error('Fatal Import Error:', error);
+        // Restore UI is tricky here as data might be half-imported, just show error
+        showModal(
+            '<span style="color: var(--danger);">❌ System Error</span>',
+            `<p style="text-align: center; padding: 20px;">${error.message}</p>`,
+            '<button class="btn-primary" style="grid-column: 1/3;" onclick="closeModal()">OK</button>'
+        );
+    }
+}
+
+// 6. Helpers (Standard Protocol)
+function cancelImport() {
+    pendingImportData = null;
+    skippedRecords = [];
+    document.getElementById('importPreview').innerHTML = '';
+    showModal(
+        '<span style="color: var(--info);">ℹ️ Cancelled</span>',
+        '<p style="text-align: center; padding: 20px;">Import operation cancelled.</p>',
+        '<button class="btn-primary" style="grid-column: 1/3;" onclick="closeModal()">OK</button>'
+    );
+}
+
+function createBackup() {
+    exportJSON();
+}
+
+async function restoreBackup() {
+    let input = document.createElement('input');
+    input.type = 'file';
+    input.accept = '.json';
+    
+    input.onchange = async function(e) {
+        let file = e.target.files[0];
+        if (!file) return;
+        
+        let reader = new FileReader();
+        reader.onload = async function(event) {
+            try {
+                let backup = JSON.parse(event.target.result);
+                // Handle different backup structures
+                let data = Array.isArray(backup) ? backup : (backup.data || []);
+
+                if (data.length > 0) {
+                    // Use standard confirmation, then reuse the optimized save loop if possible
+                    // Or keep simple loop for backups as they are rarely massive
+                    confirmAction(`Restore ${data.length} patient(s) from backup?`, async function() {
+                        // Reuse the batch logic here too for speed? 
+                        // Let's keep it simple for restore but reliable
+                        let success = 0;
+                        try {
+                             // Using Batch Logic for Restore too (Faster)
+                            const BATCH_SIZE = 50;
+                            for (let i = 0; i < data.length; i += BATCH_SIZE) {
+                                const chunk = data.slice(i, i + BATCH_SIZE);
+                                await Promise.all(chunk.map(p => savePatientToSupabase(p)));
+                                success += chunk.length;
+                            }
+
+                            await loadPatientsFromSupabase();
+                            displayPatients();
+                            
+                            showModal(
+                                '<span style="color: var(--secondary);">✅ Success</span>',
+                                '<p style="text-align: center; padding: 20px;">Backup restored successfully!</p>',
+                                '<button class="btn-primary" style="grid-column: 1/3;" onclick="closeModal()">OK</button>'
+                            );
+                        } catch (error) {
                             showModal(
                                 '<span style="color: var(--danger);">❌ Error</span>',
-                                '<p style="text-align: center; padding: 20px;">Invalid backup file</p>',
+                                `<p style="text-align: center; padding: 20px;">Error restoring backup: ${error.message}</p>`,
                                 '<button class="btn-primary" style="grid-column: 1/3;" onclick="closeModal()">OK</button>'
                             );
                         }
-                    } catch (error) {
-                        console.error(error);
-                        showModal(
-                            '<span style="color: var(--danger);">❌ Error</span>',
-                            `<p style="text-align: center; padding: 20px;">Error reading backup: ${error.message}</p>`,
-                            '<button class="btn-primary" style="grid-column: 1/3;" onclick="closeModal()">OK</button>'
-                        );
-                    }
-                };
-                reader.readAsText(file);
-            };
-            
-            input.click();
-        }
-        
-        function deleteAll() {
-            confirmAction(`⚠️ WARNING: This will delete ALL ${patients.length} patient(s)! This action cannot be undone!`, async function() {
-                try {
-                    const { error } = await supabaseClient
-                        .from('patients')
-                        .delete()
-                        .eq('pharmacy_id', currentUser.id);
-                    
-                    if (error) throw error;
-                    
-                    await loadPatientsFromSupabase();
-                    displayPatients();
-                    
-                    showModal(
-                        '<span style="color: var(--secondary);">✅ Success</span>',
-                        '<p style="text-align: center; padding: 20px;">All data deleted successfully!</p>',
-                        '<button class="btn-primary" style="grid-column: 1/3;" onclick="closeModal()">OK</button>'
-                    );
-                } catch (error) {
-                    showModal(
-                        '<span style="color: var(--danger);">❌ Error</span>',
-                        `<p style="text-align: center; padding: 20px;">Error: ${error.message}</p>`,
-                        '<button class="btn-primary" style="grid-column: 1/3;" onclick="closeModal()">OK</button>'
-                    );
+                    });
+                } else {
+                    throw new Error("Empty or invalid backup file");
                 }
-            });
-        }
-        
-        // Close modal when clicking outside
-        document.getElementById('modalOverlay').addEventListener('click', function(e) {
-            if (e.target === this) {
-                closeModal();
+            } catch (error) {
+                console.error(error);
+                showModal(
+                    '<span style="color: var(--danger);">❌ Error</span>',
+                    `<p style="text-align: center; padding: 20px;">Error reading backup: ${error.message}</p>`,
+                    '<button class="btn-primary" style="grid-column: 1/3;" onclick="closeModal()">OK</button>'
+                );
             }
-        });
+        };
+        reader.readAsText(file);
+    };
+    
+    input.click();
+}
+
+function deleteAll() {
+    confirmAction(`⚠️ WARNING: This will delete ALL ${patients.length} patient(s)! This action cannot be undone!`, async function() {
+        try {
+            const { error } = await supabaseClient
+                .from('patients')
+                .delete()
+                .eq('pharmacy_id', currentUser.id);
+            
+            if (error) throw error;
+            
+            await loadPatientsFromSupabase();
+            displayPatients();
+            
+            showModal(
+                '<span style="color: var(--secondary);">✅ Success</span>',
+                '<p style="text-align: center; padding: 20px;">All data deleted successfully!</p>',
+                '<button class="btn-primary" style="grid-column: 1/3;" onclick="closeModal()">OK</button>'
+            );
+        } catch (error) {
+            showModal(
+                '<span style="color: var(--danger);">❌ Error</span>',
+                `<p style="text-align: center; padding: 20px;">Error: ${error.message}</p>`,
+                '<button class="btn-primary" style="grid-column: 1/3;" onclick="closeModal()">OK</button>'
+            );
+        }
+    });
+}
+
+// Close modal when clicking outside
+document.getElementById('modalOverlay').addEventListener('click', function(e) {
+    if (e.target === this) {
+        closeModal();
+    }
+});
+
+
     </script>
 </body>
 </html>
